@@ -1,0 +1,82 @@
+name: Release setup files
+
+on:
+  push:
+    branches: [main]
+    paths: ['release/**', 'VERSION', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          "APP_VERSION=$v" >> $env:GITHUB_ENV
+      - name: Offline package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/offline | Out-Null
+          Copy-Item release/WStudio-Setup.exe, release/WStudio-win-x64.zip out/offline/
+          @"
+          W Studio $env:APP_VERSION - Offline setup
+          1. Is ZIP ko extract karo.
+          2. WStudio-Setup.exe chalao (WStudio-win-x64.zip usi folder me rehne do).
+          Apka data %AppData%\W Studio me rehta hai, update se nahi jata.
+          "@ | Set-Content out/offline/README.txt
+          Compress-Archive -Path out/offline/* -DestinationPath out/WStudio-Setup-Offline.zip -CompressionLevel Optimal
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          overwrite_files: true
+          name: W Studio ${{ env.APP_VERSION }}
+          body: |
+            **Download:** `WStudio-Setup-Offline.zip` (sab kuch andar) ya `WStudio-Setup.exe` (online setup).
+            Install ke baad Start menu me "W Studio" kholo, master password banao, phir "Website add karo".
+          files: |
+            release/WStudio-Setup.exe
+            release/WStudio-win-x64.zip
+            out/WStudio-Setup-Offline.zip
+
+  online-install-test:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - name: Download online setup from the release
+        shell: pwsh
+        run: |
+          $u = "https://github.com/${{ github.repository }}/releases/latest/download/WStudio-Setup.exe"
+          Invoke-WebRequest $u -OutFile WStudio-Setup.exe
+      - name: Online install (setup downloads the app by itself)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\WStudio-Setup.exe -ArgumentList '/silent','/nodesktop' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "online install failed ($($p.ExitCode))" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\W Studio'
+          if (!(Test-Path "$dir\WStudio.exe")) { throw "WStudio.exe not installed" }
+          Write-Host "Installed OK from the internet"
+      - name: Installed app self-test (screens + create vault)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\W Studio'
+          $log = Join-Path $PWD 'selftest.log'
+          $p = Start-Process -FilePath "$dir\WStudio.exe" -ArgumentList '--selftest', "`"$log`"" -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0) { throw "installed app self-test failed" }
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\W Studio'
+          $p = Start-Process -FilePath "$dir\Uninstall W Studio.exe" -ArgumentList '/uninstall','/silent' -Wait -PassThru
+          Start-Sleep 8
+          if (Test-Path "$dir\WStudio.exe") { throw "uninstall left files" }
+          Write-Host "Uninstalled OK"
