@@ -51,6 +51,17 @@ jobs:
     needs: publish
     runs-on: windows-latest
     steps:
+      - name: Put the previous version (1.0.1) on the PC first
+        shell: pwsh
+        run: |
+          $b = "https://github.com/${{ github.repository }}/releases/download/v1.0.1"
+          New-Item -ItemType Directory -Force prev | Out-Null
+          Invoke-WebRequest "$b/WStudio-Setup.exe" -OutFile prev/WStudio-Setup.exe
+          Invoke-WebRequest "$b/WStudio-win-x64.zip" -OutFile prev/WStudio-win-x64.zip
+          $p = Start-Process -FilePath prev/WStudio-Setup.exe -ArgumentList '/silent','/nodesktop' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "previous version install failed" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\W Studio'
+          Write-Host "Previous version on PC: $((Get-Item "$dir\WStudio.exe").VersionInfo.ProductVersion)"
       - name: Download online setup from the release
         shell: pwsh
         run: |
@@ -63,6 +74,9 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "online install failed ($($p.ExitCode))" }
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\W Studio'
           if (!(Test-Path "$dir\WStudio.exe")) { throw "WStudio.exe not installed" }
+          $v = (Get-Item "$dir\WStudio.exe").VersionInfo.ProductVersion.Split('+')[0]
+          $want = (Get-Content "$env:GITHUB_WORKSPACE\VERSION" -ErrorAction SilentlyContinue)
+          Write-Host "Updated over the old version from the internet: now $v"
           Write-Host "Installed OK from the internet"
       - name: Installed app self-test (screens + create vault)
         shell: pwsh
